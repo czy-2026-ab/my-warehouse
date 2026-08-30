@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>记账系统 v1.0 (JavaScript)</title>
+<style>
+  /* ===== 基础样式 ===== */
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+    background: #f4f6f8;
+    color: #222;
+  }
+  header {
+    background: #2d6cdf;
+    color: #fff;
+    padding: 14px 20px;
+    font-size: 20px;
+    font-weight: 700;
+  }
+  .container { max-width: 900px; margin: 18px auto; padding: 0 16px; }
+  .card {
+    background: #fff;
+    border-radius: 10px;
+    box-shadow: 0 1px 4px rgba(0,0,0,.08);
+    padding: 16px;
+    margin-bottom: 16px;
+  }
+  .card h2 { margin: 0 0 12px; font-size: 15px; color: #555; }
+
+  /* ===== 表单 ===== */
+  .form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 10px;
+  }
+  .field { display: flex; flex-direction: column; font-size: 13px; }
+  .field label { margin-bottom: 4px; color: #666; }
+  input, select {
+    padding: 8px;
+    border: 1px solid #ccd2da;
+    border-radius: 6px;
+    font-size: 14px;
+    outline: none;
+  }
+  input:focus, select:focus { border-color: #2d6cdf; }
+
+  .btn {
+    border: none;
+    border-radius: 6px;
+    padding: 9px 16px;
+    font-size: 14px;
+    cursor: pointer;
+    color: #fff;
+    background: #2d6cdf;
+    transition: opacity .15s;
+  }
+  .btn:hover { opacity: .88; }
+  .btn.secondary { background: #6b7785; }
+  .btn.danger { background: #e2493a; }
+  .actions { margin-top: 12px; display: flex; gap: 8px; flex-wrap: wrap; }
+
+  /* ===== 统计 ===== */
+  .summary { display: flex; gap: 24px; flex-wrap: wrap; font-size: 15px; }
+  .summary .num { font-size: 20px; font-weight: 700; }
+  .income { color: #1f9d55; }
+  .expense { color: #e2493a; }
+
+  /* ===== 表格 ===== */
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { padding: 9px 10px; text-align: left; border-bottom: 1px solid #eee; }
+  th { background: #f7f9fc; color: #555; font-weight: 600; }
+  tr:hover td { background: #fafbfd; }
+  .tag { padding: 2px 8px; border-radius: 10px; font-size: 12px; }
+  .tag.in { background: #e6f7ee; color: #1f9d55; }
+  .tag.out { background: #fdecea; color: #e2493a; }
+  .row-actions button {
+    border: 1px solid #ccd2da; background: #fff; border-radius: 5px;
+    padding: 4px 10px; cursor: pointer; font-size: 12px;
+  }
+  .row-actions button:hover { background: #f0f2f5; }
+  .empty { text-align: center; color: #999; padding: 24px 0; }
+</style>
+</head>
+<body>
+<header>💰 记账系统 (JavaScript / 浏览器窗口)</header>
+
+<div class="container">
+  <!-- 输入表单 -->
+  <div class="card">
+    <h2>记一笔</h2>
+    <div class="form-grid">
+      <div class="field">
+        <label>类型</label>
+        <select id="type">
+          <option value="支出">支出</option>
+          <option value="收入">收入</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>金额</label>
+        <input id="amount" type="number" min="0" step="0.01" placeholder="0.00" />
+      </div>
+      <div class="field">
+        <label>分类</label>
+        <input id="category" placeholder="餐饮 / 交通 / 工资…" />
+      </div>
+      <div class="field">
+        <label>日期</label>
+        <input id="date" type="date" />
+      </div>
+      <div class="field">
+        <label>备注</label>
+        <input id="note" placeholder="可选" />
+      </div>
+    </div>
+    <div class="actions">
+      <button class="btn" id="submitBtn" onclick="submit()">添加</button>
+      <button class="btn secondary" onclick="resetForm()">清空</button>
+    </div>
+  </div>
+
+  <!-- 统计 -->
+  <div class="card">
+    <h2>统计</h2>
+    <div class="summary">
+      <div>总收入：<span class="num income" id="sumIncome">0.00</span></div>
+      <div>总支出：<span class="num expense" id="sumExpense">0.00</span></div>
+      <div>结余：<span class="num" id="sumBalance">0.00</span></div>
+    </div>
+  </div>
+
+  <!-- 列表 -->
+  <div class="card">
+    <h2>明细</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>日期</th><th>类型</th><th>分类</th>
+          <th>金额</th><th>备注</th><th>操作</th>
+        </tr>
+      </thead>
+      <tbody id="tbody"></tbody>
+    </table>
+    <div class="empty" id="emptyTip">还没有记录，先在上方添加一笔吧～</div>
+  </div>
+</div>
+
+<script>
+/* =========================================================
+ * 窗口式记账系统 —— 纯前端 JavaScript 实现
+ * 数据保存在浏览器 localStorage（key: ledger_v1）中
+ * ========================================================= */
+
+const STORAGE_KEY = "ledger_v1";
+
+// 内存中的账本数据（每条记录是一个对象）
+let records = load();
+// 正在编辑的记录 id；null 表示新增状态
+let editingId = null;
+
+/* ---------- 持久化 ---------- */
+function load() {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_KEY)) || [];
+  } catch (e) {
+    return [];
+  }
+}
+function save() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
+}
+
+/* ---------- 工具：默认日期 ---------- */
+function todayStr() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+/* ---------- 提交（新增 / 保存编辑） ---------- */
+function submit() {
+  const type = document.getElementById("type").value;
+  const amount = parseFloat(document.getElementById("amount").value);
+  const category = document.getElementById("category").value.trim() || "未分类";
+  const dateVal = document.getElementById("date").value || todayStr();
+  const note = document.getElementById("note").value.trim();
+
+  if (!(amount > 0)) {
+    alert("金额必须为大于 0 的数字");
+    return;
+  }
+
+  if (editingId === null) {
+    // 新增
+    const newId = records.reduce((m, r) => Math.max(m, r.id), 0) + 1;
+    records.push({ id: newId, date: dateVal, type, category, amount, note });
+  } else {
+    // 编辑：更新已有记录
+    const r = records.find((x) => x.id === editingId);
+    if (r) Object.assign(r, { date: dateVal, type, category, amount, note });
+  }
+
+  save();
+  resetForm();
+  render();
+}
+
+/* ---------- 进入编辑态：把记录回填进表单 ---------- */
+function startEdit(id) {
+  const r = records.find((x) => x.id === id);
+  if (!r) return;
+  editingId = id;
+  document.getElementById("type").value = r.type;
+  document.getElementById("amount").value = r.amount;
+  document.getElementById("category").value = r.category;
+  document.getElementById("date").value = r.date;
+  document.getElementById("note").value = r.note;
+  document.getElementById("submitBtn").textContent = "保存";
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+/* ---------- 删除 ---------- */
+function remove(id) {
+  if (!confirm("确定删除这条记录吗？")) return;
+  records = records.filter((x) => x.id !== id);
+  save();
+  render();
+}
+
+/* ---------- 清空表单 ---------- */
+function resetForm() {
+  editingId = null;
+  document.getElementById("type").value = "支出";
+  document.getElementById("amount").value = "";
+  document.getElementById("category").value = "";
+  document.getElementById("date").value = todayStr();
+  document.getElementById("note").value = "";
+  document.getElementById("submitBtn").textContent = "添加";
+}
+
+/* ---------- 渲染列表与统计 ---------- */
+function render() {
+  const tbody = document.getElementById("tbody");
+  tbody.innerHTML = "";
+  const sorted = [...records].sort((a, b) => a.date.localeCompare(b.date));
+
+  document.getElementById("emptyTip").style.display = sorted.length ? "none" : "block";
+
+  let income = 0, expense = 0;
+  for (const r of sorted) {
+    if (r.type === "收入") income += r.amount; else expense += r.amount;
+    const tr = document.createElement("tr");
+    const tagClass = r.type === "收入" ? "in" : "out";
+    tr.innerHTML = `
+      <td>${r.date}</td>
+      <td><span class="tag ${tagClass}">${r.type}</span></td>
+      <td>${escapeHtml(r.category)}</td>
+      <td>${r.amount.toFixed(2)}</td>
+      <td>${escapeHtml(r.note)}</td>
+      <td class="row-actions">
+        <button onclick="startEdit(${r.id})">编辑</button>
+        <button onclick="remove(${r.id})">删除</button>
+      </td>`;
+    tbody.appendChild(tr);
+  }
+
+  document.getElementById("sumIncome").textContent = income.toFixed(2);
+  document.getElementById("sumExpense").textContent = expense.toFixed(2);
+  document.getElementById("sumBalance").textContent = (income - expense).toFixed(2);
+}
+
+/* 防止备注/分类中的 HTML 被注入 */
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[c]));
+}
+
+/* 初始渲染 */
+resetForm();
+render();
+</script>
+</body>
+</html>
